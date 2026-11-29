@@ -11,7 +11,7 @@
      .info/connected จะค้าง false หลังสลับ Wi-Fi/สัญญาณมือถือ -->
 <meta http-equiv="Content-Security-Policy" content="
   default-src 'self';
-  script-src 'self' 'unsafe-inline'
+  script-src 'self' 'unsafe-inline' 'wasm-unsafe-eval'
     https://www.gstatic.com
     https://www.google.com/recaptcha/
     https://*.firebasedatabase.app
@@ -874,7 +874,7 @@
   // ทางแก้: ทุกครั้งที่เริ่มบันทึกจะขึ้น "งานค้าง" ไว้ใน localStorage (outbox) ก่อน แล้วค่อยลบออกเมื่อสำเร็จ
   // ตราบใดที่ยังมีงานค้างของชุดข้อมูลไหนอยู่ onValue ของชุดนั้นจะ "ไม่เอาข้อมูลเซิร์ฟเวอร์มาทับข้อมูลเครื่อง"
   // และระบบจะพยายามส่งซ้ำอัตโนมัติทุก 8 วิ และทันทีที่เน็ตกลับมา (.info/connected) จนกว่าจะสำเร็จ
-console.log('[SKE TRUCK] app version: v3.2.84L');
+console.log('[SKE TRUCK] app version: v3.2.85R');
   // ใช้คิว V2 แยกจากคิวรุ่นเก่าที่เก็บ payload ทั้งก้อน เพื่อไม่ให้คิวเก่าถูกส่งย้อนมาทับข้อมูลใหม่
   const SKE_OUTBOX_KEY = 'ske_outbox_v2_record_ops';
   try {
@@ -1474,7 +1474,7 @@ console.log('[SKE TRUCK] app version: v3.2.84L');
           ||!STATUSES.some(s=>s.id===current.status)||!STATUSES.some(s=>s.id===patch.status)
           ||current.status===patch.status||(current.plate||'')!==(base.plate||'')))return;
         if(_skeStatusFingerprint(current)!==expected)return;
-        const event={id:requestId,at,from:current.status||'',to:patch.status,source,actor,actorRole:roleAtStart||'employee',version:'v3.2.84L'};
+        const event={id:requestId,at,from:current.status||'',to:patch.status,source,actor,actorRole:roleAtStart||'employee',version:'v3.2.85R'};
         const history=Array.isArray(current.statusHistory)?current.statusHistory:[];
         return {...current,..._cleanPatch(patch),id:current.id,updatedAt:at,
           ...(patch.standbyAt&&patch.standbyAt===patch.updatedAt?{standbyAt:at}:{}),
@@ -2312,6 +2312,7 @@ window.fbApplyLeaveAction = async function(empId, action, input) {
       setTimeout(() => { if (typeof backfillRouteTracksFromExistingData === 'function') backfillRouteTracksFromExistingData(); }, 3200);
     }
     _firstSync.routeTracks = true;
+    if(window._currentAdminTab==='routeHistory'){void _skeRenderRouteArchive();return;}
     const summaryEl = document.getElementById('adminSummaryContent');
     const admin = document.getElementById('admin');
     if (summaryEl && admin && !admin.classList.contains('hidden') && typeof buildSummaryHTML === 'function') summaryEl.innerHTML = buildSummaryHTML();
@@ -4626,7 +4627,7 @@ select.inp option{background:#fff;color:#1a1a2e;}
   <!-- topbar -->
   <div class="topbar">
     <div class="topbar-logo"><img class="ske-real-logo" src="ske-logo.png" alt="SKE LOGISTICS"></div>
-    <div style="flex:1;"><div class="topbar-title">สถานะรถ SKE</div><div class="topbar-sub">SK EVO LOGISTICS · <span class="ske-version-tag" style="opacity:.7">v3.2.84L</span></div></div>
+    <div style="flex:1;"><div class="topbar-title">สถานะรถ SKE</div><div class="topbar-sub">SK EVO LOGISTICS · <span class="ske-version-tag" style="opacity:.7">v3.2.85R</span></div></div>
   </div>
 
   <div class="login-inner">
@@ -4634,7 +4635,7 @@ select.inp option{background:#fff;color:#1a1a2e;}
       <div class="logo-lg"><img class="ske-real-logo" src="ske-logo.png" alt="SKE LOGISTICS"></div>
       <div style="text-align:center;">
         <div style="font-size:22px;font-weight:800;color:#1a1a2e;">สถานะรถ SKE</div>
-        <div class="ske-version-tag" style="color:#888;font-size:13px;">SK EVO LOGISTICS · v3.2.84L</div>
+        <div class="ske-version-tag" style="color:#888;font-size:13px;">SK EVO LOGISTICS · v3.2.85R</div>
       </div>
     </div>
 
@@ -4752,7 +4753,7 @@ select.inp option{background:#fff;color:#1a1a2e;}
   <!-- topbar -->
   <div class="topbar">
     <div class="topbar-logo"><img class="ske-real-logo" src="ske-logo.png" alt="SKE LOGISTICS"></div>
-    <div style="flex:1;"><div class="topbar-title">สถานะรถ SKE</div><div class="topbar-sub">SK EVO LOGISTICS · <span class="ske-version-tag" style="opacity:.7">v3.2.84L</span></div></div>
+    <div style="flex:1;"><div class="topbar-title">สถานะรถ SKE</div><div class="topbar-sub">SK EVO LOGISTICS · <span class="ske-version-tag" style="opacity:.7">v3.2.85R</span></div></div>
     <span id="adminBadge" class="badge-admin hidden">ADMIN</span>
   </div>
   <!-- breadcrumb back bar -->
@@ -5019,7 +5020,7 @@ select.inp option{background:#fff;color:#1a1a2e;}
   <div class="topbar">
     <button class="topbar-back" id="adminBackBtn" onclick="goBack()">←</button>
     <div class="topbar-logo"><img class="ske-real-logo" src="ske-logo.png" alt="SKE LOGISTICS"></div>
-    <div style="flex:1;"><div class="topbar-title" id="adminPanelTitle">แผงควบคุม SKE</div><div class="ske-version-tag" style="font-size:11px;color:#aaa;">v3.2.84L</div></div>
+    <div style="flex:1;"><div class="topbar-title" id="adminPanelTitle">แผงควบคุม SKE</div><div class="ske-version-tag" style="font-size:11px;color:#aaa;">v3.2.85R</div></div>
     <button type="button" class="topbar-back" id="adminRefreshBtn" onclick="return refreshAdmin(event)" aria-label="รีเฟรชข้อมูลล่าสุด" title="รีเฟรชข้อมูลล่าสุดจาก Firebase" style="font-size:18px;cursor:pointer;touch-action:manipulation;position:relative;z-index:2;">🔄</button>
     <button class="topbar-back hidden" id="adminViewerLogout" onclick="doLogout()" title="ออกจากระบบ" style="font-size:18px;">🚪</button>
     <span class="badge-admin" id="adminTopBadge">ADMIN</span>
@@ -5093,6 +5094,7 @@ select.inp option{background:#fff;color:#1a1a2e;}
     </div>
 
     <!-- job plan (แผนงาน) panel -->
+    <section id="adminRouteArchivePanel" class="hidden" aria-label="ประวัติเส้นทาง GPS"></section>
     <div id="adminJobPlanPanel" class="hidden">
       <div style="background:#EFF6FF;border:1.5px solid #BFDBFE;border-radius:12px;padding:10px 12px;margin-bottom:14px;font-size:12px;color:#1E40AF;">
         📌 เลือกชื่อพนักงาน/แก้เส้นทางในตารางได้อิสระ — <b>ยังไม่กระทบสถานะพนักงานใดๆ ทั้งสิ้น เป็นแค่แผนร่าง</b> พอกรอกครบแล้วกด "🚀" (รายเส้นทาง) หรือ "จ่ายงาน" (ทั้งวัน) เท่านั้น ถึงจะแจ้งพนักงานจริงและเปลี่ยนสถานะเป็น "ได้งานแล้ว"
@@ -5412,6 +5414,10 @@ select.inp option{background:#fff;color:#1a1a2e;}
       </div>
       <span id="adminMoreLeaveBadge" class="badge-num hidden">0</span>
     </button>
+    <button type="button" class="emp-btn" onclick="closeAdminMoreMenu();openAdminRouteHistory()">
+      <span class="nav-icon" data-ic="pin"></span>
+      <div style="flex:1;min-width:0;"><div style="font-weight:900;">ประวัติเส้นทาง GPS</div><div style="font-size:12px;color:#777;">ดูเที่ยวที่เคยบันทึกและเส้นทางที่วิ่งซ้ำ</div></div>
+    </button>
     <button class="emp-btn" onclick="closeAdminMoreMenu();switchAdminTab('settings');">
       <span class="nav-icon" data-ic="settings"></span>
       <div style="flex:1;min-width:0;">
@@ -5712,7 +5718,7 @@ function lineLink(lineId){
   return ` • <a href="https://line.me/ti/p/~${encodeURIComponent(lid)}" target="_blank" onclick="event.stopPropagation()" style="color:#06C755;font-weight:600;text-decoration:none;white-space:nowrap;">💬 LINE ด่วน</a>`;
 }
 
-const SKE_APP_VERSION='v3.2.84L';
+const SKE_APP_VERSION='v3.2.85R';
 
 // ══ เช็คเวอร์ชันใหม่อัตโนมัติจากเลขเวอร์ชันจริงใน index.html ══
 // ไม่ใช้ ETag/Last-Modified เพราะค่า header ของ GitHub Pages/CDN อาจเปลี่ยนได้ทั้งที่ไฟล์เดิม
@@ -6490,10 +6496,33 @@ function _skeRevealAdminRouteHistory(focus='catalog'){
   setTimeout(()=>target.classList.remove('status-jump-flash'),1600);
 }
 function openAdminRouteHistory(){
-  if(skeWaitForData(["routeTracks"],()=>openAdminRouteHistory(...arguments)))return;
   if(!_skeCanAdminViewRoutes()){alert('กรุณาเข้าสู่ระบบผู้ดูแลหรือแอดมินก่อนดูประวัติการเดินทาง');return;}
-  switchAdminTab('tracking');
-  setTimeout(_skeRevealAdminRouteHistory,80);
+  switchAdminTab('routeHistory');
+}
+
+let _skeArchiveDraw=0;
+async function _skeRenderRouteArchive(revealDaily=false){
+  const panel=document.getElementById('adminRouteArchivePanel'),admin=document.getElementById('admin');
+  const visible=()=>_skeCanAdminViewRoutes()&&window._currentAdminTab==='routeHistory'&&admin&&!admin.classList.contains('hidden')&&panel&&!panel.classList.contains('hidden');
+  if(!visible())return;
+  const draw=++_skeArchiveDraw,active=()=>draw===_skeArchiveDraw&&visible();
+  try{
+    if(!window.fbDataReady?.(['routeTracks'])){
+      panel.textContent='กำลังโหลดประวัติเส้นทาง…';
+      if(!window.fbLoadData)throw new Error('not ready');
+      await window.fbLoadData(['routeTracks']);
+    }
+    if(!active())return;
+    if(routeTracks.length>1&&!_skeRouteKernel){
+      if(!panel.querySelector('#skeRouteAlertsSection'))panel.textContent='กำลังเตรียมประวัติเส้นทาง…';
+      await _skeLoadRouteKernel();
+    }
+    if(!active())return;
+    panel.innerHTML='<section id="skeRouteAlertsSection" class="ske-route-panel"><div class="ske-route-panel-title">ประวัติเส้นทาง GPS</div><div class="ske-route-panel-sub">แสดงเที่ยวที่บันทึกไว้ ไม่ได้เปิดการติดตามระหว่างทาง</div>'+renderUniqueRouteCatalog(true)+renderRouteHistory()+'</section>';
+    if(revealDaily)_skeRevealAdminRouteHistory('daily');
+  }catch(error){
+    if(active())panel.innerHTML='<p role="status">ยังโหลดประวัติเส้นทางไม่ได้</p><button type="button" class="btn btn-gray" onclick="openAdminRouteHistory()">ลองอีกครั้ง</button>';
+  }
 }
 
 function renderRouteSummaryButton(){
@@ -6521,7 +6550,62 @@ function _skeRoutePathSimilarity(trackA,trackB,toleranceMeters=SKE_ROUTE_CLUSTER
   const coverage=(samples,reference)=>samples.filter(point=>_skeDistanceToRouteMeters(point,reference)<=toleranceMeters).length/samples.length;
   return Math.min(coverage(pointsA,pointsB),coverage(pointsB,pointsA));
 }
+let _skeRouteKernel=null,_skeRouteKernelTask=null,_skeRouteRetryAfter=0;
+function _skeLoadRouteKernel(){
+  if(_skeRouteKernel||Date.now()<_skeRouteRetryAfter)return Promise.resolve(_skeRouteKernel);
+  if(_skeRouteKernelTask)return _skeRouteKernelTask;
+  if(typeof WebAssembly==='undefined'||typeof AbortController==='undefined')return Promise.resolve(null);
+  // Bound the wait on weak mobile data. Only another archive view can retry, never a background loop.
+  _skeRouteKernelTask=(async()=>{
+    const controller=new AbortController();let timer;
+    try{
+      const load=async()=>{
+        const response=await fetch(new URL('route-engine/similarity-v1.wasm',document.baseURI),{signal:controller.signal,mode:'same-origin'});
+        if(!response.ok)throw new Error('route module unavailable');
+        const {instance}=await WebAssembly.instantiate(await response.arrayBuffer(),{});
+        const x=instance.exports;
+        if(x.route_abi()!==1||typeof x.route_score!=='function')throw new Error('route module ABI');
+        const data=new Float64Array(x.memory.buffer,x.route_buffer(),256*48);
+        return {score:x.route_score,data};
+      };
+      _skeRouteKernel=await Promise.race([load(),new Promise(resolve=>{timer=setTimeout(()=>{controller.abort();resolve(null);},1500);})]);
+    }catch(_){_skeRouteKernel=null;}finally{clearTimeout(timer);}
+    return _skeRouteKernel;
+  })().finally(()=>{if(!_skeRouteKernel)_skeRouteRetryAfter=Date.now()+60000;_skeRouteKernelTask=null;});
+  return _skeRouteKernelTask;
+}
+
+function _skeCreateRouteScorer(kernel){
+  if(!kernel)return _skeRoutePathSimilarity;
+  // Private to one synchronous grouping: never reuse stale samples after realtime edits.
+  // Recycle slots for large archives without truncating trips or evicting the other operand.
+  const slots=new Map(),owners=[];let next=0;
+  function slot(track,protect){
+    if(slots.has(track))return slots.get(track);
+    if(next===protect)next=(next+1)%256;
+    const i=next;next=(next+1)%256;
+    const points=_skeSampleRoutePoints(track?.points);
+    const entry={i,n:points.length,valid:points.every(p=>Math.abs(Number(p.lat))<=90&&Math.abs(Number(p.lng))<=180)};
+    slots.delete(owners[i]);owners[i]=track;slots.set(track,entry);
+    for(let k=0;k<entry.n;k++){kernel.data[i*48+2*k]=Number(points[k].lat);kernel.data[i*48+2*k+1]=Number(points[k].lng);}
+    return entry;
+  }
+  let usable=true;
+  return (a,b,tol=SKE_ROUTE_CLUSTER_TOLERANCE_M)=>{
+    if(usable){
+      try{
+        const x=slot(a,-1),y=slot(b,x.i);
+        if(x.valid&&y.valid){
+          const score=kernel.score(x.i,x.n,y.i,y.n,tol);
+          if(score>=0&&score<=1)return score;
+        }
+      }catch(_){usable=false;}
+    }
+    return _skeRoutePathSimilarity(a,b,tol);
+  };
+}
 function _skeClusterRoutePaths(tracks){
+  const similarity=_skeCreateRouteScorer(_skeRouteKernel);
   const ordered=(tracks||[]).filter(track=>track&&Array.isArray(track.points)&&track.points.length>=2).slice().sort((a,b)=>{
     const approvedDiff=Number(b.referenceState==='approved')-Number(a.referenceState==='approved');
     if(approvedDiff)return approvedDiff;
@@ -6531,7 +6615,7 @@ function _skeClusterRoutePaths(tracks){
   ordered.forEach(track=>{
     let best=null,bestScore=0;
     clusters.forEach(cluster=>{
-      const score=_skeRoutePathSimilarity(track,cluster.referenceTrack);
+      const score=similarity(track,cluster.referenceTrack);
       if(score>bestScore){best=cluster;bestScore=score;}
     });
     if(!best||bestScore<SKE_ROUTE_CLUSTER_SIMILARITY){
@@ -6584,7 +6668,7 @@ function _skeUniqueRouteCatalog(){return _skeRouteCatalogSnapshot().paths;}
 // แต่ระหว่างใช้งานครั้งเดียวกัน ถ้าผู้ดูแลกางไว้ การรีเฟรชข้อมูลย่อยจะไม่พับหนีเอง
 let _skeRouteCatalogOpen=false;
 function setUniqueRouteCatalogOpen(isOpen){_skeRouteCatalogOpen=Boolean(isOpen);}
-function renderUniqueRouteCatalog(){
+function renderUniqueRouteCatalog(readOnly=false){
   const snapshot=_skeRouteCatalogSnapshot(),catalog=snapshot.paths;
   const approvedCount=catalog.filter(row=>row.approvedTrack).length;
   const renderRow=row=>{
@@ -6593,7 +6677,7 @@ function renderUniqueRouteCatalog(){
     const stateText=row.approvedTrack?`✓ รับรองแล้ว · ${row.pathLabel}`:(row.canReference?`${row.pathLabel} · วิ่งซ้ำครบ ${row.learnedTripCount} เที่ยว`:`กำลังเก็บข้อมูล ${row.learnedTripCount}/${row.requiredTrips} เที่ยว`);
     const driverText=row.driverCount?` · ${row.driverCount} คน`:'';
     const mapButton=selected?`<button class="ske-route-map-btn" data-route-track="${esc(selected.id)}" onclick="openRouteTrackPreview(this.dataset.routeTrack)">ดูแผนที่</button>`:'';
-    const approveButton=!row.approvedTrack&&row.canReference&&adminRole!=='viewer'?`<button class="ske-route-approve-btn" data-route-track="${esc(selected.id)}" onclick="approveRouteReference(this.dataset.routeTrack)">${row.isPrimaryCandidate?'ใช้เป็นเส้นหลัก':'รับรองทางเลือก'}</button>`:'';
+    const approveButton=!readOnly&&!row.approvedTrack&&row.canReference&&adminRole!=='viewer'?`<button class="ske-route-approve-btn" data-route-track="${esc(selected.id)}" onclick="approveRouteReference(this.dataset.routeTrack)">${row.isPrimaryCandidate?'ใช้เป็นเส้นหลัก':'รับรองทางเลือก'}</button>`:'';
     return `<div class="ske-route-catalog-row"><div class="ske-route-catalog-main"><div class="ske-route-catalog-code">${esc(row.routeCode||row.routeKey)} <span class="ske-route-catalog-kind">${esc(row.pathLabel)}</span></div><div class="ske-route-catalog-meta">แนวนี้วิ่ง ${row.tripCount} เที่ยว${driverText} · ล่าสุด ${_skeRouteHistoryDate(row.latestAt)}<br><span class="ske-route-catalog-state ${stateClass}">${stateText}</span></div></div>${mapButton}${approveButton}</div>`;
   };
   const learningNote=snapshot.learningCount?` · กำลังสังเกตแนวใหม่อีก ${snapshot.learningCount} แนว (ยังไม่ครบ ${SKE_ROUTE_ALTERNATIVE_MIN_TRIPS} เที่ยวจึงยังไม่นับ)`:'';
@@ -6663,6 +6747,7 @@ function _skeRouteDeviationHistory(track){
 function setRouteHistoryDateFilter(value){
   if(!_skeCanAdminViewRoutes()){alert('เฉพาะผู้ดูแลและแอดมินเท่านั้นที่เลือกดูประวัติได้');return;}
   _skeRouteHistoryDateFilter=String(value||'');
+  if(window._currentAdminTab==='routeHistory'){void _skeRenderRouteArchive(true);return;}
   renderAdmin();
   setTimeout(()=>_skeRevealAdminRouteHistory('daily'),80);
 }
@@ -12812,12 +12897,17 @@ function closeAdminMoreMenu(){
 }
 
 function switchAdminTab(t){
+  if(t==='routeHistory'&&!_skeCanAdminViewRoutes())return;
   const needed={maint:['repairs','fluidLogs'],cash:['cashOpeningDates','cashRequests'],cashHistory:['cashRequests'],doc:['monthlyDocs'],jobPlan:['jobPlan','jobRouteTemplates'],history:['repairs'],fluidHistory:['fluidLogs'],leaveHistory:['leaveLogs']}[t];
   if(needed && skeWaitForData(needed,()=>switchAdminTab(t)))return;
   if(t==='tracking')t='summary'; // รองรับทางลัด/สถานะหน้าค้างจากรุ่นก่อน
-  if(adminRole==='viewer'&&t!=='summary'&&t!=='leave'&&t!=='leaveHistory'&&t!=='jobPlan')t='summary';
+  if(adminRole==='viewer'&&t!=='summary'&&t!=='leave'&&t!=='leaveHistory'&&t!=='jobPlan'&&t!=='routeHistory')t='summary';
   // เก็บตำแหน่ง scroll ของแท็บเดิมไว้ก่อนสลับ เพื่อให้กลับมาที่เดิมได้เวลาสลับกลับมาแท็บนี้อีก
   const prevTab=window._currentAdminTab;
+  const archive=document.getElementById('adminRouteArchivePanel');
+  archive?.classList.toggle('hidden',t!=='routeHistory');
+  if(prevTab==='routeHistory'&&t!=='routeHistory'){++_skeArchiveDraw;archive?.replaceChildren();_skeRouteCatalogOpen=false;_skeRouteHistoryDateFilter='';}
+  if(prevTab==='jobPlan'&&t!=='jobPlan')_jpOpenArchiveMonth='';
   if(prevTab==='summary'&&t!=='summary'){_skeLiveMapDrag=null;_skeLiveMapClearWheel();}
   const prevScrollEl=document.querySelector('#admin .list-area');
   if(prevTab&&prevScrollEl){
@@ -12865,6 +12955,7 @@ function switchAdminTab(t){
   if(t==='doc'){renderAdminDocPanel();markSeenDocs();}
   if(t==='jobPlan'){const sel=document.getElementById('jpNewDateSel');if(sel)sel.innerHTML=jobPlanDateOptionsHTML('');const fsel=document.getElementById('jpCopyFromSel');if(fsel)fsel.innerHTML=jpExistingDateOptionsHTML('');renderJobRouteTemplates();renderJobPlan();}
   if(t==='history')renderAdminHistory();
+  if(t==='routeHistory'){document.getElementById('navAdminMore')?.classList.add('active');void _skeRenderRouteArchive();}
   if(t==='fluidHistory')renderAdminFluidHistory();
   if(t==='leaveHistory')renderLeaveHistory();
   const scrollEl=document.querySelector('#admin .list-area');
@@ -13313,8 +13404,13 @@ function nextJobPlanAppendOrder(rows,date){
   (rows||[]).forEach(row=>{if(row?.workDate===date)highest=Math.max(highest,jobPlanAppendOrder(row));});
   return highest+1;
 }
+// Share the same collation rules across days and redraws; other screens never need these.
+let jobPlanRouteCollator,jobPlanTimeCollator;
 function sortJobPlanRowsBySimilarRoute(rows){
-  return (rows||[])
+  if(!rows||rows.length<2)return (rows||[]).slice();
+  jobPlanRouteCollator??=new Intl.Collator(['en','th'],{numeric:true,sensitivity:'base'});
+  jobPlanTimeCollator??=new Intl.Collator(undefined,{numeric:true});
+  return rows
     .map((row,index)=>({row,index,key:jobPlanRouteSortKey(row?.route)}))
     .sort((a,b)=>{
       const appendA=jobPlanAppendOrder(a.row),appendB=jobPlanAppendOrder(b.row);
@@ -13325,9 +13421,9 @@ function sortJobPlanRowsBySimilarRoute(rows){
       }
       if(!a.key&&b.key)return 1;
       if(a.key&&!b.key)return-1;
-      const byRoute=a.key.localeCompare(b.key,['en','th'],{numeric:true,sensitivity:'base'});
+      const byRoute=jobPlanRouteCollator.compare(a.key,b.key);
       if(byRoute)return byRoute;
-      const byTime=String(a.row?.standbyTime||'').localeCompare(String(b.row?.standbyTime||''),undefined,{numeric:true});
+      const byTime=jobPlanTimeCollator.compare(String(a.row?.standbyTime||''),String(b.row?.standbyTime||''));
       return byTime||a.index-b.index;
     })
     .map(item=>item.row);
@@ -13368,7 +13464,36 @@ function fmtJobMonthLabel(mk){
   const [y,m]=mk.split('-').map(Number);
   return THAI_MONTHS_FULL_JP[m-1]+' '+(y+543);
 }
-function toggleJobPlanMonth(mk){toggleAcc('jpmonth_'+mk);}
+let _jpOpenArchiveMonth='';
+function renderJobPlanArchiveBody(month,rows){
+  const byDate=new Map();
+  for(const row of rows){
+    if(!byDate.has(row.workDate))byDate.set(row.workDate,[]);
+    byDate.get(row.workDate).push(row);
+  }
+  return `<div id="jpMonthTools_${month}">${renderJobPlanMonthTools(month,rows)}</div>`+
+    [...byDate.keys()].sort().map(date=>renderJobPlanDateGroup(date,byDate.get(date))).join('');
+}
+function toggleJobPlanMonth(mk){
+  const item=document.getElementById('acc_jpmonth_'+mk);
+  if(!item)return;
+  const previous=_jpOpenArchiveMonth;
+  if(previous){
+    const old=document.getElementById('acc_jpmonth_'+previous);
+    if(old){
+      const body=old.querySelector('.acc-body');
+      body.classList.add('hidden');body.replaceChildren();
+      old.classList.remove('acc-open');old.querySelector('button').setAttribute('aria-expanded','false');
+    }
+  }
+  _jpOpenArchiveMonth='';
+  if(previous===mk)return;
+  const body=item.querySelector('.acc-body');
+  body.innerHTML=renderJobPlanArchiveBody(mk,jobPlanRowsInMonth(mk,jobPlanRows));
+  _jpOpenArchiveMonth=mk;
+  body.classList.remove('hidden');item.classList.add('acc-open');
+  item.querySelector('button').setAttribute('aria-expanded','true');
+}
 function currentJobPlanMonth(now=new Date()){
   const parts=new Intl.DateTimeFormat('en-CA',{timeZone:'Asia/Bangkok',year:'numeric',month:'2-digit'}).formatToParts(now);
   return parts.find(p=>p.type==='year').value+'-'+parts.find(p=>p.type==='month').value;
@@ -13537,6 +13662,7 @@ function renderJobPlan(){
   const fsel=document.getElementById('jpCopyFromSel');
   if(fsel)fsel.innerHTML=jpExistingDateOptionsHTML(fsel.value);
   if(!jobPlanRows.length){
+    _jpOpenArchiveMonth='';
     el.innerHTML='<div class="empty-state"><div class="empty-icon">📋</div><div class="empty-text">ยังไม่มีแผนงาน เลือกสร้างทั้งเดือน หรือเพิ่มทีละวันที่ด้านบนได้เลย</div></div>';
     return;
   }
@@ -13553,15 +13679,16 @@ function renderJobPlan(){
   });
   const monthKeys=Object.keys(byMonth).sort();
   const curMonthKey=currentJobPlanMonth();
+  if(!byMonth[_jpOpenArchiveMonth]||_jpOpenArchiveMonth>=curMonthKey)_jpOpenArchiveMonth='';
   el.innerHTML=monthKeys.map(mk=>{
-    const bodyHtml=byMonth[mk].map(d=>renderJobPlanDateGroup(d,byDate[d])).join('');
     const isPast=mk!=='other'&&mk<curMonthKey;
-    if(!isPast)return bodyHtml;
-    return `<div class="acc-item" id="acc_jpmonth_${mk}" style="margin-bottom:16px;border:1px solid #E8EAF0;border-radius:12px;overflow:hidden;">
-      <button class="acc-head" onclick="toggleJobPlanMonth('${mk}')" style="background:#F1F5F9;width:100%;">
+    if(!isPast)return byMonth[mk].map(d=>renderJobPlanDateGroup(d,byDate[d])).join('');
+    const open=mk===_jpOpenArchiveMonth;
+    return `<div class="acc-item${open?' acc-open':''}" id="acc_jpmonth_${mk}" style="margin-bottom:16px;border:1px solid #E8EAF0;border-radius:12px;overflow:hidden;">
+      <button type="button" class="acc-head" aria-expanded="${open}" aria-controls="jpArchive_${mk}" onclick="toggleJobPlanMonth('${mk}')" style="background:#F1F5F9;width:100%;">
         <span>🗓️ ${fmtJobMonthLabel(mk)} (${byMonth[mk].length} วัน) — เดือนที่ผ่านมาแล้ว</span><span class="acc-arrow">›</span>
       </button>
-      <div class="acc-body hidden" style="padding:12px;"><div id="jpMonthTools_${mk}">${renderJobPlanMonthTools(mk,jobPlanRowsInMonth(mk,jobPlanRows))}</div>${bodyHtml}</div>
+      <div id="jpArchive_${mk}" class="acc-body${open?'':' hidden'}" style="padding:12px;">${open?renderJobPlanArchiveBody(mk,jobPlanRowsInMonth(mk,jobPlanRows)):''}</div>
     </div>`;
   }).join('');
   // Never change employee status while merely viewing or refreshing a work plan.
