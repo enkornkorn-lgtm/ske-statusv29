@@ -874,7 +874,7 @@
   // ทางแก้: ทุกครั้งที่เริ่มบันทึกจะขึ้น "งานค้าง" ไว้ใน localStorage (outbox) ก่อน แล้วค่อยลบออกเมื่อสำเร็จ
   // ตราบใดที่ยังมีงานค้างของชุดข้อมูลไหนอยู่ onValue ของชุดนั้นจะ "ไม่เอาข้อมูลเซิร์ฟเวอร์มาทับข้อมูลเครื่อง"
   // และระบบจะพยายามส่งซ้ำอัตโนมัติทุก 8 วิ และทันทีที่เน็ตกลับมา (.info/connected) จนกว่าจะสำเร็จ
-console.log('[SKE TRUCK] app version: v3.2.85R');
+console.log('[SKE TRUCK] app version: v3.2.86D');
   // ใช้คิว V2 แยกจากคิวรุ่นเก่าที่เก็บ payload ทั้งก้อน เพื่อไม่ให้คิวเก่าถูกส่งย้อนมาทับข้อมูลใหม่
   const SKE_OUTBOX_KEY = 'ske_outbox_v2_record_ops';
   try {
@@ -1123,10 +1123,12 @@ console.log('[SKE TRUCK] app version: v3.2.85R');
       const tx = await _withTimeout(runTransaction(itemRef, current => {
         // A reassignment is a two-phase operation; normal queued edits must not
         // overwrite or delete its row while it is being completed or retried.
-        if(path==='jobPlan' && current?.pendingReassignment)return;
+        if(path==='jobPlan' && (current?.pendingReassignment||current?.pendingDeletion))return;
         if (op.delete) {
           if (current == null) return null;
           if (String(current.id || '') !== op.id) return;
+          // A stale draft delete must never bypass recall after another device dispatched it.
+          if(path==='jobPlan'&&current.dispatched)return;
           if(path==='cashRequests'&&_isTollCashRequest(current)&&current.status!=='done'&&!(adminMode&&adminRole==='super'))return;
           return null;
         }
@@ -1142,6 +1144,10 @@ console.log('[SKE TRUCK] app version: v3.2.85R');
         return { ...(current && typeof current === 'object' ? current : {}), ...op.patch, id:op.id };
       }, { applyLocally:false }), SKE_WRITE_TIMEOUT_MS, 'timeout:' + path + '-transaction');
       if (!tx.committed && !(op.delete && !tx.snapshot.exists())) {
+        if(path==='jobPlan'&&op.delete&&tx.snapshot.val()?.dispatched){
+          _obAckRecordOps('jobPlan',[op]);
+          throw new Error('งานนี้ถูกจ่ายแล้ว กรุณาโหลดแผนงานใหม่เพื่อดึงงานคืน');
+        }
         throw new Error(path + '/' + op.id + ' transaction aborted');
       }
       return { op, value:tx.snapshot.val() };
@@ -1465,6 +1471,13 @@ console.log('[SKE TRUCK] app version: v3.2.85R');
       const snap=await _withTimeout(get(ref(db,'employees')),SKE_WRITE_TIMEOUT_MS,'โหลดสถานะล่าสุดไม่สำเร็จ');
       let key=null;snap.forEach(child=>{if(String(child.val()?.id||'')===id)key=child.key;return false;});
       if(key===null)throw _statusWriteError('status-missing','ไม่พบรายชื่อในส่วนกลาง');
+      // A queued finish intent may have been stored offline before the next job was recalled.
+      if(source==='employee-finish'&&patch.currentJobPlanId){
+        const plans=await _withTimeout(get(ref(db,'jobPlan')),SKE_WRITE_TIMEOUT_MS,'ยังตรวจสอบงานถัดไปไม่ได้');
+        const next=Object.values(plans.val()||{}).find(r=>r&&String(r.id)===String(patch.currentJobPlanId));
+        if(!next?.dispatched||String(next.empId)!==id||JOB_ASSIGNMENT_DONE_STATES.has(next.assignmentState)||String(next.pendingDeletion?.rowId)===String(next.id))
+          throw _statusWriteError('status-conflict','งานถัดไปเปลี่ยนแล้ว กรุณากดจบงานอีกครั้ง');
+      }
       // Cached SDK clock offset; metadata must never be fetched via get().
       const at=new Date(Date.now()+_firebaseServerTimeOffset).toISOString();
       const tx=await runTransaction(ref(db,'employees/'+key),current=>{
@@ -1474,7 +1487,7 @@ console.log('[SKE TRUCK] app version: v3.2.85R');
           ||!STATUSES.some(s=>s.id===current.status)||!STATUSES.some(s=>s.id===patch.status)
           ||current.status===patch.status||(current.plate||'')!==(base.plate||'')))return;
         if(_skeStatusFingerprint(current)!==expected)return;
-        const event={id:requestId,at,from:current.status||'',to:patch.status,source,actor,actorRole:roleAtStart||'employee',version:'v3.2.85R'};
+        const event={id:requestId,at,from:current.status||'',to:patch.status,source,actor,actorRole:roleAtStart||'employee',version:'v3.2.86D'};
         const history=Array.isArray(current.statusHistory)?current.statusHistory:[];
         return {...current,..._cleanPatch(patch),id:current.id,updatedAt:at,
           ...(patch.standbyAt&&patch.standbyAt===patch.updatedAt?{standbyAt:at}:{}),
@@ -1506,7 +1519,9 @@ console.log('[SKE TRUCK] app version: v3.2.85R');
     const snap=await _withTimeout(get(ref(db,'jobPlan')),SKE_WRITE_TIMEOUT_MS,'ยังตรวจแผนงานไม่ได้');
     const keys=new Map();snap.forEach(c=>{const r=c.val();if(r?.id)keys.set(String(r.id),c.key);return false;});
     for(const change of plan.changes){
-      const key=keys.get(String(change.id));if(key==null)throw new Error('แถวงานถูกเปลี่ยนหรือลบแล้ว');
+      const key=keys.get(String(change.id));
+      if(key==null&&change.state==='completed')continue; // already removed; never recreate a recalled row
+      if(key==null)throw new Error('แถวงานถูกเปลี่ยนหรือลบแล้ว');
       const tx=await _withTimeout(runTransaction(ref(db,'jobPlan/'+key),current=>{
         if(!current||String(current.id)!==String(change.id)||String(current.empId)!==String(change.empId))return;
         if(current.statusChangeId===statusChangeId&&current.assignmentState===change.state)return current;
@@ -1514,6 +1529,7 @@ console.log('[SKE TRUCK] app version: v3.2.85R');
         return {...current,assignmentState:change.state,statusChangeId,
           ...(change.state==='completed'?{completedAt:at}:{activatedAt:at})};
       },{applyLocally:false}),SKE_WRITE_TIMEOUT_MS,'แผนงานยังรอยืนยัน');
+      if(!tx.committed&&change.state==='completed'&&!tx.snapshot.exists())continue;
       if(!tx.committed)throw new Error('แผนงานถูกเปลี่ยนจากอีกเครื่อง กรุณาตรวจแถวงาน');
       const saved=tx.snapshot.val();jobPlanRows=jobPlanRows.map(r=>r.id===saved.id?saved:r);
     }
@@ -2473,6 +2489,7 @@ window.fbApplyLeaveAction = async function(empId, action, input) {
     let planKey=null,serverRow=null;
     planSnap.forEach(child=>{const item=child.val();if(item&&String(item.id)===String(expectedRow.id)){planKey=child.key;serverRow=item;return true;}return false;});
     if(planKey===null||!serverRow)throw new Error('ไม่พบแผนงานล่าสุด');
+    if(serverRow.pendingDeletion)throw new Error('กำลังดึงงานคืนเพื่อลบ');
     let pending=serverRow.pendingReassignment;
     if(pending){
       if(!expectedRow.pendingReassignment||pending.id!==expectedRow.pendingReassignment.id)throw new Error('มีการส่งใหม่ค้างอยู่ กรุณาโหลดรายการล่าสุด');
@@ -2491,7 +2508,7 @@ window.fbApplyLeaveAction = async function(empId, action, input) {
       pending={id:operationId,oldId:String(oldEmp.id),newId:String(newEmp.id),planSignature:_jobReassignPlanSignature(serverRow),oldSignature:_jobReassignEmployeeSignature(oldEmp),newSignature:_jobReassignEmployeeSignature(newEmp)};
       if(!/^reassign_[a-zA-Z0-9_]+$/.test(pending.id||''))throw new Error('รหัสรายการไม่ถูกต้อง');
       const reserved=await runTransaction(ref(db,'jobPlan/'+planKey),current=>{
-        if(!authorized()||!current||current.pendingReassignment||_jobReassignPlanSignature(current)!==pending.planSignature)return;
+        if(!authorized()||!current||current.pendingReassignment||current.pendingDeletion||_jobReassignPlanSignature(current)!==pending.planSignature)return;
         return {...current,pendingReassignment:pending};
       },{applyLocally:false});
       if(!reserved.committed)throw new Error('แผนงานเปลี่ยนระหว่างบันทึก กรุณาตรวจรายการล่าสุด');
@@ -2554,6 +2571,66 @@ window.fbApplyLeaveAction = async function(empId, action, input) {
       return next;
     },{applyLocally:false}))).catch(error=>console.warn('reassignment receipt cleanup',error));
     return finalized.snapshot.val();
+  };
+  // Reserve the plan and any successor before changing the driver's link. If the
+  // network drops, the same row offers a retry, including after a successful recall.
+  window.fbRecallAndDeleteJob = async function(expected){
+    const check=()=>{
+      if(!adminMode||adminRole!=='super')throw new Error('เฉพาะผู้ดูแลสิทธิ์เต็มเท่านั้น');
+      if(!window._fbConnected||navigator.onLine===false||!window._employeeListSynced||!window.fbDataReady(['jobPlan']))throw new Error('กรุณาเชื่อมต่อส่วนกลางและรอข้อมูลล่าสุดก่อน');
+      if(window._jpMonthDeleteBusy||_jpMonthCreating||_obHasFresh('jobPlan')||_recordWriteBusy.jobPlan||_obHasFresh('employees')||_recordWriteBusy.employees)throw new Error('กำลังบันทึกข้อมูล กรุณารอให้เสร็จก่อน');
+    };
+    check();
+    const id=String(expected.id||''),empId=String(expected.empId||'');
+    if(!id||!expected.dispatched||expected.pendingReassignment)throw new Error('กรุณาตรวจแผนงานล่าสุด');
+    const token=expected.pendingDeletion?.token||('delete_'+Date.now()+'_'+Math.random().toString(36).slice(2));
+    const conflict='แผนงานเปลี่ยนแล้ว กรุณาตรวจรายการล่าสุดก่อนลบ';
+    const reserved=await runTransaction(ref(db,'jobPlan'),current=>{
+      check();
+      return _reserveJobDeletion(current,expected,token);
+    },{applyLocally:false});
+    if(!reserved.committed)throw new Error(conflict);
+    const locked=Object.values(reserved.snapshot.val()||{}).filter(r=>r?.pendingDeletion?.token===token);
+    const row=locked.find(r=>String(r.id)===id),next=locked.find(r=>String(r.id)!==id);
+    if(!row)throw new Error(conflict);
+    let promoted=false;
+    const at=new Date(Date.now()+_firebaseServerTimeOffset).toISOString();
+    if(empId){
+      const snap=await _withTimeout(get(ref(db,'employees')),SKE_WRITE_TIMEOUT_MS,'โหลดพนักงานล่าสุดไม่สำเร็จ');
+      const matches=Object.entries(snap.val()||{}).filter(([,e])=>e&&String(e.id)===empId);
+      if(matches.length>1)throw new Error('พบรหัสพนักงานซ้ำ กรุณาตรวจรายชื่อ');
+      if(matches.length){
+        const [key,employee]=matches[0];
+        let saved=employee;
+        if(String(employee.currentJobPlanId||'')===id){
+          const tx=await runTransaction(ref(db,'employees/'+key),current=>{
+            check();
+            if(!current||String(current.id)!==empId||_statusWrites.has(empId)||_isEmployeeDeleted(empId))return;
+            return _recallDeletedJob(current,row,next,at);
+          },{applyLocally:false});
+          if(!tx.committed)throw new Error('สถานะพนักงานเปลี่ยนแล้ว กรุณาตรวจสอบแล้วกดลบต่อ');
+          saved=tx.snapshot.val();
+          _acceptStatusAcknowledgement(saved);
+        }
+        promoted=!!next&&String(saved.currentJobPlanId||'')===String(next.id);
+      }
+    }
+    const finalized=await runTransaction(ref(db,'jobPlan'),current=>{
+      check();
+      if(!current)return;
+      const result={...current};
+      for(const item of locked){
+        const entry=Object.entries(current).find(([,r])=>r&&String(r.id)===String(item.id));
+        if(!entry||entry[1].pendingDeletion?.token!==token||String(entry[1].empId||'')!==empId)return;
+        const [key,plan]=entry;
+        if(String(plan.id)===id){delete result[key];continue;}
+        const updated={...plan};delete updated.pendingDeletion;
+        if(promoted&&updated.assignmentState==='queued')Object.assign(updated,{assignmentState:'active',activatedAt:at,queuedAt:null});
+        result[key]=updated;
+      }
+      return Object.keys(result).length?result:null;
+    },{applyLocally:false});
+    if(!finalized.committed)throw new Error('ยังยืนยันการลบไม่ได้ กรุณาตรวจแผนงานแล้วกดลบต่อ');
   };
   window.fbDeleteJobPlanRow = rowId => window._jpMonthDeleteBusy
     ? Promise.reject(new Error('กำลังลบแผนเดือนเก่า กรุณารอส่วนกลางยืนยันก่อน'))
@@ -4627,7 +4704,7 @@ select.inp option{background:#fff;color:#1a1a2e;}
   <!-- topbar -->
   <div class="topbar">
     <div class="topbar-logo"><img class="ske-real-logo" src="ske-logo.png" alt="SKE LOGISTICS"></div>
-    <div style="flex:1;"><div class="topbar-title">สถานะรถ SKE</div><div class="topbar-sub">SK EVO LOGISTICS · <span class="ske-version-tag" style="opacity:.7">v3.2.85R</span></div></div>
+    <div style="flex:1;"><div class="topbar-title">สถานะรถ SKE</div><div class="topbar-sub">SK EVO LOGISTICS · <span class="ske-version-tag" style="opacity:.7">v3.2.86D</span></div></div>
   </div>
 
   <div class="login-inner">
@@ -4635,7 +4712,7 @@ select.inp option{background:#fff;color:#1a1a2e;}
       <div class="logo-lg"><img class="ske-real-logo" src="ske-logo.png" alt="SKE LOGISTICS"></div>
       <div style="text-align:center;">
         <div style="font-size:22px;font-weight:800;color:#1a1a2e;">สถานะรถ SKE</div>
-        <div class="ske-version-tag" style="color:#888;font-size:13px;">SK EVO LOGISTICS · v3.2.85R</div>
+        <div class="ske-version-tag" style="color:#888;font-size:13px;">SK EVO LOGISTICS · v3.2.86D</div>
       </div>
     </div>
 
@@ -4753,7 +4830,7 @@ select.inp option{background:#fff;color:#1a1a2e;}
   <!-- topbar -->
   <div class="topbar">
     <div class="topbar-logo"><img class="ske-real-logo" src="ske-logo.png" alt="SKE LOGISTICS"></div>
-    <div style="flex:1;"><div class="topbar-title">สถานะรถ SKE</div><div class="topbar-sub">SK EVO LOGISTICS · <span class="ske-version-tag" style="opacity:.7">v3.2.85R</span></div></div>
+    <div style="flex:1;"><div class="topbar-title">สถานะรถ SKE</div><div class="topbar-sub">SK EVO LOGISTICS · <span class="ske-version-tag" style="opacity:.7">v3.2.86D</span></div></div>
     <span id="adminBadge" class="badge-admin hidden">ADMIN</span>
   </div>
   <!-- breadcrumb back bar -->
@@ -5020,7 +5097,7 @@ select.inp option{background:#fff;color:#1a1a2e;}
   <div class="topbar">
     <button class="topbar-back" id="adminBackBtn" onclick="goBack()">←</button>
     <div class="topbar-logo"><img class="ske-real-logo" src="ske-logo.png" alt="SKE LOGISTICS"></div>
-    <div style="flex:1;"><div class="topbar-title" id="adminPanelTitle">แผงควบคุม SKE</div><div class="ske-version-tag" style="font-size:11px;color:#aaa;">v3.2.85R</div></div>
+    <div style="flex:1;"><div class="topbar-title" id="adminPanelTitle">แผงควบคุม SKE</div><div class="ske-version-tag" style="font-size:11px;color:#aaa;">v3.2.86D</div></div>
     <button type="button" class="topbar-back" id="adminRefreshBtn" onclick="return refreshAdmin(event)" aria-label="รีเฟรชข้อมูลล่าสุด" title="รีเฟรชข้อมูลล่าสุดจาก Firebase" style="font-size:18px;cursor:pointer;touch-action:manipulation;position:relative;z-index:2;">🔄</button>
     <button class="topbar-back hidden" id="adminViewerLogout" onclick="doLogout()" title="ออกจากระบบ" style="font-size:18px;">🚪</button>
     <span class="badge-admin" id="adminTopBadge">ADMIN</span>
@@ -5718,7 +5795,7 @@ function lineLink(lineId){
   return ` • <a href="https://line.me/ti/p/~${encodeURIComponent(lid)}" target="_blank" onclick="event.stopPropagation()" style="color:#06C755;font-weight:600;text-decoration:none;white-space:nowrap;">💬 LINE ด่วน</a>`;
 }
 
-const SKE_APP_VERSION='v3.2.85R';
+const SKE_APP_VERSION='v3.2.86D';
 
 // ══ เช็คเวอร์ชันใหม่อัตโนมัติจากเลขเวอร์ชันจริงใน index.html ══
 // ไม่ใช้ ETag/Last-Modified เพราะค่า header ของ GitHub Pages/CDN อาจเปลี่ยนได้ทั้งที่ไฟล์เดิม
@@ -12300,8 +12377,11 @@ async function _completeEmployeeStatusIntent(entry,saved){
   _persistStatusIntents();_refreshStatusIntentUI();
   if(latest?.id===entry.id&&!adminMode&&String(currentUser?.id)===String(entry.empId))showDocUploadToast('✓ ส่งสถานะถึงส่วนกลางแล้ว',true);
   const m=entry.meta;
+  if(m?.finishPlan?.changes.length){
+    try{await window.fbFinishStatusJobs(m.finishPlan,saved.updatedAt,entry.id);}
+    catch(e){console.warn('finish plan follow-up',e);showDocUploadToast('⚠️ สถานะส่งแล้ว แต่แผนงานยังยืนยันไม่ครบ กรุณาให้ผู้ดูแลตรวจสอบ',false);}
+  }
   try{
-    if(m?.finishPlan?.changes.length)await window.fbFinishStatusJobs(m.finishPlan,saved.updatedAt,entry.id);
     if(m){
       recordRunLogIfNeeded(m.prev,m.finalStatus,m.note,entry.empId,m.prev.plate,m.prev.name);
       recordRouteStatusTransition(m.prev,m.finalStatus,entry.patch.phoneLocation||null,m.note,'employee-status',m.prov);
@@ -12349,7 +12429,7 @@ window.addEventListener('online',_flushEmployeeStatusIntent);
 
 function _prepareJobCompletion(emp){
   const current=getCurrentEmployeeJobRow(emp);
-  const next=getOpenEmployeeJobRows(emp.id).filter(r=>r.id!==current?.id&&(r.assignmentState==='queued'||!!current)).sort(sortEmployeeJobRows)[0]||null;
+  const next=getOpenEmployeeJobRows(emp.id).filter(r=>r.id!==current?.id&&String(r.pendingDeletion?.rowId)!==String(r.id)&&(r.assignmentState==='queued'||!!current)).sort(sortEmployeeJobRows)[0]||null;
   const changes=[];
   if(current)changes.push({id:current.id,empId:emp.id,expectedState:current.assignmentState||'',state:'completed'});
   if(next)changes.push({id:next.id,empId:emp.id,expectedState:next.assignmentState||'',state:'active'});
@@ -13350,11 +13430,13 @@ function renderJobPlanRowTR(row){
   const hasRemark=!!(row.remark&&row.remark.trim());
   const unassigned=!row.empId;
   const pending=!!row.pendingReassignment;
+  const deleting=row.pendingDeletion;
+  const canDelete=adminMode&&adminRole==='super'&&(!deleting||String(deleting.rowId)===String(row.id));
   const inFlight=String(window._jobReassignmentInFlightId||'')===String(row.id);
   const draft=window._jobReassignDrafts?.get(String(row.id));
   const activeDraft=draft&&draft.signature===_jobReassignPlanSignature(row)?draft:null;
   const selectedId=row.pendingReassignment?.newId||activeDraft?.targetId||row.empId;
-  const lock=(pending||inFlight)?'disabled title="รอส่งงานใหม่ให้เสร็จ"':'';
+  const lock=deleting?'disabled title="กำลังดึงงานคืน"':(pending||inFlight)?'disabled title="รอส่งงานใหม่ให้เสร็จ"':'';
   const bg=hasRemark?'#FEE2E2':(unassigned?'#FDF2F8':'#fff');
   return `<tr style="background:${bg};border-bottom:1px solid #F1F5F9;">
     <td style="padding:6px;width:100px;min-width:100px;">
@@ -13376,9 +13458,10 @@ function renderJobPlanRowTR(row){
     </td>
     <td style="padding:6px;text-align:center;min-width:76px;white-space:nowrap;position:sticky;right:0;background:${bg};box-shadow:-4px 0 6px -4px rgba(0,0,0,.15);">
       <button onclick="copyRouteToDate('${row.id}')" title="คัดลอกเส้นทางนี้ไปวันอื่น" style="background:none;border:none;color:#1E90D6;font-size:14px;cursor:pointer;">📋</button>
-      ${inFlight?'<span style="font-size:11px;color:#B45309;">กำลังรอส่วนกลาง…</span>':pending?`<button type="button" onclick="sendJobReassignment('${row.id}')" class="btn btn-blue btn-sm">ดำเนินการต่อ</button>`:row.dispatched?(activeDraft?`<button type="button" onclick="sendJobReassignment('${row.id}')" class="btn btn-blue btn-sm">ส่งใหม่</button>`:`<span title="${row.assignmentState==='queued'?'จ่ายงานแล้ว — อยู่ในคิวงานถัดไป':(row.assignmentState==='completed'?'พนักงานจบงานนี้แล้ว':'จ่ายงานแล้ว')}">${row.assignmentState==='completed'?'🏁 จบงาน':(row.assignmentState==='queued'?'⏳ ✅':'✅')}</span>`):`
+      ${deleting?'<span style="font-size:11px;color:#B45309;">รอดึงงานคืน</span>':inFlight?'<span style="font-size:11px;color:#B45309;">กำลังรอส่วนกลาง…</span>':pending?`<button type="button" onclick="sendJobReassignment('${row.id}')" class="btn btn-blue btn-sm">ดำเนินการต่อ</button>`:row.dispatched?(activeDraft?`<button type="button" onclick="sendJobReassignment('${row.id}')" class="btn btn-blue btn-sm">ส่งใหม่</button>`:`<span title="${row.assignmentState==='queued'?'จ่ายงานแล้ว — อยู่ในคิวงานถัดไป':(row.assignmentState==='completed'?'พนักงานจบงานนี้แล้ว':'จ่ายงานแล้ว')}">${row.assignmentState==='completed'?'🏁 จบงาน':(row.assignmentState==='queued'?'⏳ ✅':'✅')}</span>`):`
         ${row.empId?`<button onclick="dispatchJobPlanRow('${row.id}')" title="จ่ายงานเส้นทางนี้เลย" style="background:none;border:none;color:#059669;font-size:14px;cursor:pointer;">🚀</button>`:''}
         <button onclick="delJobPlanRow('${row.id}')" title="ลบเส้นทางนี้" style="background:none;border:none;color:#DC2626;font-size:14px;cursor:pointer;">🗑️</button>`}
+      ${row.dispatched&&canDelete&&!pending&&!inFlight?`<button type="button" onclick="delJobPlanRow('${row.id}')" title="ลบเส้นทางและดึงงานคืน" aria-label="ลบเส้นทางและดึงงานคืน" style="min-width:34px;min-height:34px;background:none;border:none;color:#B91C1C;cursor:pointer;">🗑️${deleting?' ลบต่อ':''}</button>`:''}
     </td>
   </tr>`;
 }
@@ -13511,6 +13594,7 @@ function validateJobPlanMonthDeletion(month,rows){
   for(const row of rows){
     if(!row||!String(row.id||'')||String(row.workDate||'').slice(0,7)!==month||ids.has(String(row.id)))throw new Error('ข้อมูลแผนงานไม่ครบหรือรหัสซ้ำ กรุณาตรวจสอบก่อนลบ');
     if(row.pendingReassignment)throw new Error('มีงานส่งใหม่ค้างอยู่ กรุณาดำเนินการให้เสร็จก่อนลบเดือน');
+    if(row.pendingDeletion)throw new Error('กรุณาดึงงานคืนและลบรายเที่ยวให้เสร็จก่อนลบเดือน');
     ids.add(String(row.id));
   }
   // The admin explicitly deletes ALL plans in a past month, including legacy unfinished rows.
@@ -13819,28 +13903,68 @@ function confirmCopyRouteToDate(){
   showDocUploadToast('✅ คัดลอกเส้นทางไปวันที่ '+fmtJobDateFull(date)+' แล้ว',true);
 }
 
+function _reserveJobDeletion(current,expected,token){
+  const id=String(expected.id),empId=String(expected.empId||'');
+  const entries=Object.entries(current||{}).filter(([,r])=>r);
+  const found=entries.filter(([,r])=>String(r.id)===id);
+  if(found.length!==1)return;
+  const [key,row]=found[0];
+  if(!row.dispatched||row.pendingReassignment||_jobReassignPlanSignature(row)!==_jobReassignPlanSignature(expected))return;
+  if(row.pendingDeletion)return row.pendingDeletion.token===token&&String(row.pendingDeletion.rowId)===id?current:undefined;
+  const pendingDeletion={token,rowId:id};
+  const result={...current,[key]:{...row,pendingDeletion}};
+  if(!empId||JOB_ASSIGNMENT_DONE_STATES.has(row.assignmentState))return result;
+  const others=entries.filter(([k,r])=>k!==key&&r.dispatched&&String(r.empId)===empId&&!JOB_ASSIGNMENT_DONE_STATES.has(r.assignmentState));
+  if(others.some(([,r])=>r.pendingDeletion||r.pendingReassignment))return;
+  const successor=others.filter(([,r])=>r.workDate&&!isPastWorkDate(r.workDate)&&!isCancelledJobPlanRow(r))
+    .sort((a,b)=>sortEmployeeJobRows(a[1],b[1]))[0];
+  if(successor)result[successor[0]]={...successor[1],pendingDeletion};
+  return result;
+}
+function _recallDeletedJob(emp,row,next,at){
+  if(String(emp.currentJobPlanId||'')!==String(row.id)||String(emp.id)!==String(row.empId))return;
+  const detached={...emp,...clearJobLinkWhenLeavingGotJob('done'),statusRevision:(Number(emp.statusRevision)||0)+1};
+  // Do not count a link removal as a fresh driver status or erase a driver's own note.
+  if(emp.status!=='got_job'||_leaveStage(emp)==='active'||JOB_ASSIGNMENT_DONE_STATES.has(row.assignmentState)){
+    if(emp.note===buildJobNoteText(row))detached.note='';
+    return detached;
+  }
+  const status=row.previousEmployeeStatus||emp.previousStatus||'standby';
+  const patch=next?_buildJobDispatchPatch(next,emp,at):{
+    status,province:row.previousEmployeeProvince??emp.previousProvince??'',
+    note:row.previousEmployeeNote??emp.previousNote??'',
+    standbyAt:status==='standby'?(row.previousEmployeeStandbyAt||emp.previousStandbyAt||at):null
+  };
+  const event={id:row.pendingDeletion.token,at,from:emp.status,to:patch.status,source:'admin-recall',actor:'admin',actorRole:'super',version:SKE_APP_VERSION};
+  return {...detached,...patch,updatedAt:at,lastStatusChange:event,statusHistory:_jobReassignHistory(emp).concat(event).slice(-20)};
+}
 async function delJobPlanRow(id){
+  if(window._jpMonthDeleteBusy){alert('กรุณารอลบแผนเดือนเก่าให้เสร็จก่อน');return;}
   if(window._jobStatusActionBusy){alert('กรุณารอรายการก่อนหน้ายืนยันก่อน');return;}
   window._jobStatusActionBusy=true;
   try{
-  const row=jobPlanRows.find(r=>r.id===id);
+  const row=jobPlanRows.find(r=>String(r.id)===String(id));
   if(!row)return;
   if(row.pendingReassignment)throw new Error('กรุณาดำเนินการส่งงานใหม่ให้เสร็จก่อนลบ');
-  if(!confirm('ลบเส้นทางนี้?'))return;
-  // คืนสถานะพนักงานเฉพาะตอนที่ "จ่ายงานไปแล้วจริง" เท่านั้น — ถ้าแค่เลือกชื่อไว้ในแผนร่างยังไม่เคยกดจ่ายงาน ไม่เคยไปแตะสถานะเขาเลยตั้งแต่แรก ไม่ต้องคืนอะไร
-  if(row.dispatched&&row.empId){
-    if(confirm(`เส้นทางนี้จ่ายงานให้ "${row.empName}" ไปแล้ว — ต้องการคืนสถานะพนักงานคนนี้กลับเป็นสถานะก่อนได้งานด้วยไหม?`)){
-      await revertJobAssignment(row.empId,id);
-    }
+  if(row.dispatched){
+    if(!adminMode||adminRole!=='super')throw new Error('เฉพาะผู้ดูแลสิทธิ์เต็มเท่านั้น');
+    if(row.pendingDeletion&&String(row.pendingDeletion.rowId)!==String(id))throw new Error('กรุณากดลบต่อที่งานเดิมก่อน');
+    if(!window.fbRecallAndDeleteJob)throw new Error('ยังเชื่อมต่อส่วนกลางไม่ได้');
+    if(!confirm(`ลบเส้นทาง “${row.route||'-'}” วันที่ ${fmtJobDateFull(row.workDate)} เวลา ${row.standbyTime||'-'} และดึงงานคืนจาก ${row.empName||'-'}?\n\nหากยังอยู่ในสถานะ “ได้งานแล้ว” ของเที่ยวนี้ จะเลื่อนงานถัดไปหรือคืนสถานะเดิม ไม่ลบประวัติเที่ยวที่วิ่งแล้ว`))return;
+    await window.fbRecallAndDeleteJob(row);
+    window._jobReassignDrafts?.delete(String(id));
+    showDocUploadToast('ลบเส้นทางและดึงงานคืนแล้ว',true);
+    return;
   }
-  jobPlanRows=jobPlanRows.filter(r=>r.id!==id);
+  if(!confirm('ลบเส้นทางนี้?'))return;
+  jobPlanRows=jobPlanRows.filter(r=>r!==row);
   try{
     if(window.fbDeleteJobPlanRow)await window.fbDeleteJobPlanRow(id);
     else throw new Error('delete API unavailable');
     _cacheSet('ske_jobplan',jobPlanRows);
     renderJobPlan();
   }catch(e){
-    jobPlanRows=jobPlanRows.concat([row]);
+    if(!jobPlanRows.some(r=>String(r.id)===String(id)))jobPlanRows=jobPlanRows.concat([row]);
     console.error('delete job plan row failed',e);
     alert('❌ ลบเส้นทางไม่สำเร็จ กรุณาตรวจอินเทอร์เน็ตแล้วลองใหม่');
     renderJobPlan();
@@ -13857,6 +13981,7 @@ async function delJobPlanRow(id){
 }
 
 function updateJobPlanField(id,field,value){
+  if(jobPlanRows.find(r=>r.id===id)?.pendingDeletion){renderJobPlan();return;}
   if(window._jpMonthDeleteBusy){alert('กำลังลบแผนเดือนเก่า กรุณารอให้เสร็จก่อน');return;}
   if(jobPlanRows.find(r=>r.id===id)?.pendingReassignment||String(window._jobReassignmentInFlightId||'')===String(id)){alert('กรุณาดำเนินการส่งงานใหม่ให้เสร็จก่อนแก้ไข');renderJobPlan();return;}
   if(field==='jobType'){
@@ -14052,6 +14177,7 @@ async function revertJobAssignment(empId,excludeRowId){
 async function onJobPlanEmpChange(id,empId){
   if(window._jobStatusActionBusy){alert('กรุณารอรายการก่อนหน้ายืนยันก่อน');return;}
   const selectedRow=jobPlanRows.find(r=>r.id===id);
+  if(selectedRow?.pendingDeletion){alert('กรุณาดึงงานคืนให้เสร็จก่อน');renderJobPlan();return;}
   if(selectedRow?.pendingReassignment){alert('กรุณากดดำเนินการต่อให้เสร็จก่อน');renderJobPlan();return;}
   if(selectedRow?.dispatched){
     if(!canDispatchJobPlan()){alert('เฉพาะผู้ดูแลหรือแอดมินเท่านั้น');renderJobPlan();return;}
