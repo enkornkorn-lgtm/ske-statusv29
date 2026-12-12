@@ -874,7 +874,7 @@
   // ทางแก้: ทุกครั้งที่เริ่มบันทึกจะขึ้น "งานค้าง" ไว้ใน localStorage (outbox) ก่อน แล้วค่อยลบออกเมื่อสำเร็จ
   // ตราบใดที่ยังมีงานค้างของชุดข้อมูลไหนอยู่ onValue ของชุดนั้นจะ "ไม่เอาข้อมูลเซิร์ฟเวอร์มาทับข้อมูลเครื่อง"
   // และระบบจะพยายามส่งซ้ำอัตโนมัติทุก 8 วิ และทันทีที่เน็ตกลับมา (.info/connected) จนกว่าจะสำเร็จ
-console.log('[SKE TRUCK] app version: v3.2.86D');
+console.log('[SKE TRUCK] app version: v3.2.87P');
   // ใช้คิว V2 แยกจากคิวรุ่นเก่าที่เก็บ payload ทั้งก้อน เพื่อไม่ให้คิวเก่าถูกส่งย้อนมาทับข้อมูลใหม่
   const SKE_OUTBOX_KEY = 'ske_outbox_v2_record_ops';
   try {
@@ -1487,7 +1487,7 @@ console.log('[SKE TRUCK] app version: v3.2.86D');
           ||!STATUSES.some(s=>s.id===current.status)||!STATUSES.some(s=>s.id===patch.status)
           ||current.status===patch.status||(current.plate||'')!==(base.plate||'')))return;
         if(_skeStatusFingerprint(current)!==expected)return;
-        const event={id:requestId,at,from:current.status||'',to:patch.status,source,actor,actorRole:roleAtStart||'employee',version:'v3.2.86D'};
+        const event={id:requestId,at,from:current.status||'',to:patch.status,source,actor,actorRole:roleAtStart||'employee',version:'v3.2.87P'};
         const history=Array.isArray(current.statusHistory)?current.statusHistory:[];
         return {...current,..._cleanPatch(patch),id:current.id,updatedAt:at,
           ...(patch.standbyAt&&patch.standbyAt===patch.updatedAt?{standbyAt:at}:{}),
@@ -2466,6 +2466,29 @@ window.fbApplyLeaveAction = async function(empId, action, input) {
     ) : [];
     return _saveRecordList('jobPlan', 'jobPlan', clean)
       .catch(e => { console.error('fbSaveJobPlan error', e); throw e; });
+  };
+  // A manually entered partner belongs to one plan row, never to employees/vehicles.
+  window.fbSetJobPlanPartner = async function(expected,partner,employeeId=''){
+    const role=adminRole;
+    const allowed=()=>canDispatchJobPlan()&&adminRole===role;
+    if(!allowed())throw new Error('บัญชีนี้ไม่มีสิทธิ์แก้ไขแผนงาน');
+    if(!window._fbConnected||navigator.onLine===false||!window.fbDataReady(['jobPlan']))throw new Error('กรุณาเชื่อมต่อส่วนกลางและรอแผนงานล่าสุดก่อนบันทึก');
+    if(window._jpMonthDeleteBusy||_obHasFresh('jobPlan')||_recordWriteBusy.jobPlan)throw new Error('แผนงานก่อนหน้ายังบันทึกไม่เสร็จ กรุณารอสักครู่แล้วกดบันทึกอีกครั้ง');
+    const next=partner==null?null:_jobPlanPartnerValues(partner.name,partner.plate);
+    const emp=employeeId?employees.find(e=>String(e.id)===String(employeeId)):null;
+    if((!next&&!expected?.externalDriver)||(employeeId&&(next||!emp||_isEmployeeDeleted(employeeId))))throw new Error('กรุณาตรวจรายชื่อพนักงานอีกครั้ง');
+    const snap=_deferredData.get('jobPlan')?.snapshot||await _withTimeout(get(ref(db,'jobPlan')),SKE_WRITE_TIMEOUT_MS,'โหลดแผนงานไม่สำเร็จ');
+    let key=null;snap.forEach(child=>{if(String(child.val()?.id)===String(expected.id)){key=child.key;return true;}return false;});
+    if(key===null)throw new Error('ไม่พบแถวนี้ในแผนงานล่าสุด');
+    const result=await runTransaction(ref(db,'jobPlan/'+key),current=>{
+      if(!allowed()||window._jpMonthDeleteBusy||!current||current.dispatched||current.pendingReassignment||current.pendingDeletion||
+        !expected||expected.dispatched||expected.pendingReassignment||expected.pendingDeletion||
+        _jobPlanPartnerKey(current)!==_jobPlanPartnerKey(expected))return;
+      const saved={...current,empId:emp?.id||'',empName:emp?.name||'',plate:emp?.plate||'',phone:emp?.phone||''};
+      if(next)saved.externalDriver=next;else delete saved.externalDriver;
+      return saved;
+    },{applyLocally:false});
+    if(!result.committed)throw new Error('แผนงานหรือชื่อผู้รับงานเปลี่ยนแล้ว กรุณาปิดแล้วเปิดแถวล่าสุดอีกครั้ง');
   };
   window.fbSaveJobPlanRows = function(rows) {
     if(window._jpMonthDeleteBusy)return Promise.reject(new Error('กำลังลบแผนเดือนเก่า กรุณารอส่วนกลางยืนยันก่อน'));
@@ -4704,7 +4727,7 @@ select.inp option{background:#fff;color:#1a1a2e;}
   <!-- topbar -->
   <div class="topbar">
     <div class="topbar-logo"><img class="ske-real-logo" src="ske-logo.png" alt="SKE LOGISTICS"></div>
-    <div style="flex:1;"><div class="topbar-title">สถานะรถ SKE</div><div class="topbar-sub">SK EVO LOGISTICS · <span class="ske-version-tag" style="opacity:.7">v3.2.86D</span></div></div>
+    <div style="flex:1;"><div class="topbar-title">สถานะรถ SKE</div><div class="topbar-sub">SK EVO LOGISTICS · <span class="ske-version-tag" style="opacity:.7">v3.2.87P</span></div></div>
   </div>
 
   <div class="login-inner">
@@ -4712,7 +4735,7 @@ select.inp option{background:#fff;color:#1a1a2e;}
       <div class="logo-lg"><img class="ske-real-logo" src="ske-logo.png" alt="SKE LOGISTICS"></div>
       <div style="text-align:center;">
         <div style="font-size:22px;font-weight:800;color:#1a1a2e;">สถานะรถ SKE</div>
-        <div class="ske-version-tag" style="color:#888;font-size:13px;">SK EVO LOGISTICS · v3.2.86D</div>
+        <div class="ske-version-tag" style="color:#888;font-size:13px;">SK EVO LOGISTICS · v3.2.87P</div>
       </div>
     </div>
 
@@ -4830,7 +4853,7 @@ select.inp option{background:#fff;color:#1a1a2e;}
   <!-- topbar -->
   <div class="topbar">
     <div class="topbar-logo"><img class="ske-real-logo" src="ske-logo.png" alt="SKE LOGISTICS"></div>
-    <div style="flex:1;"><div class="topbar-title">สถานะรถ SKE</div><div class="topbar-sub">SK EVO LOGISTICS · <span class="ske-version-tag" style="opacity:.7">v3.2.86D</span></div></div>
+    <div style="flex:1;"><div class="topbar-title">สถานะรถ SKE</div><div class="topbar-sub">SK EVO LOGISTICS · <span class="ske-version-tag" style="opacity:.7">v3.2.87P</span></div></div>
     <span id="adminBadge" class="badge-admin hidden">ADMIN</span>
   </div>
   <!-- breadcrumb back bar -->
@@ -5097,7 +5120,7 @@ select.inp option{background:#fff;color:#1a1a2e;}
   <div class="topbar">
     <button class="topbar-back" id="adminBackBtn" onclick="goBack()">←</button>
     <div class="topbar-logo"><img class="ske-real-logo" src="ske-logo.png" alt="SKE LOGISTICS"></div>
-    <div style="flex:1;"><div class="topbar-title" id="adminPanelTitle">แผงควบคุม SKE</div><div class="ske-version-tag" style="font-size:11px;color:#aaa;">v3.2.86D</div></div>
+    <div style="flex:1;"><div class="topbar-title" id="adminPanelTitle">แผงควบคุม SKE</div><div class="ske-version-tag" style="font-size:11px;color:#aaa;">v3.2.87P</div></div>
     <button type="button" class="topbar-back" id="adminRefreshBtn" onclick="return refreshAdmin(event)" aria-label="รีเฟรชข้อมูลล่าสุด" title="รีเฟรชข้อมูลล่าสุดจาก Firebase" style="font-size:18px;cursor:pointer;touch-action:manipulation;position:relative;z-index:2;">🔄</button>
     <button class="topbar-back hidden" id="adminViewerLogout" onclick="doLogout()" title="ออกจากระบบ" style="font-size:18px;">🚪</button>
     <span class="badge-admin" id="adminTopBadge">ADMIN</span>
@@ -5219,6 +5242,23 @@ select.inp option{background:#fff;color:#1a1a2e;}
       </div>
       <div id="jobPlanList" style="display:flex;flex-direction:column;"></div>
     </div>
+
+    <dialog id="jpOutsideDialog" aria-labelledby="jpOutsideTitle" style="margin:auto;border:0;border-radius:16px;width:min(92vw,420px);max-height:85vh;overflow:auto;padding:20px;box-shadow:0 8px 40px #0003;" oncancel="if(window._jobStatusActionBusy)event.preventDefault()">
+      <form onsubmit="event.preventDefault();submitJobPlanOutsideDriver()">
+        <b id="jpOutsideTitle">รถร่วม · ระบุชื่อและทะเบียน</b>
+        <p id="jpOutsideRoute" style="font-size:13px;"></p>
+        <p style="font-size:13px;color:#475569;">บันทึกเฉพาะในแผนงาน ไม่สร้างบัญชี ไม่ส่งงานเข้าแอป และไม่แสดงสถานะรถ</p>
+        <label class="inp-label" for="jpOutsideName">ชื่อคนขับ</label>
+        <input class="inp" id="jpOutsideName" required maxlength="100" autocomplete="off">
+        <label class="inp-label" for="jpOutsidePlate">ทะเบียนรถ</label>
+        <input class="inp" id="jpOutsidePlate" required maxlength="60" placeholder="เช่น 73-1234 นครปฐม" autocomplete="off">
+        <p id="jpOutsideMessage" role="status" style="font-size:13px;color:#92400E;"></p>
+        <div style="display:flex;gap:8px;">
+          <button class="btn btn-gray" type="button" onclick="document.getElementById('jpOutsideDialog').close()" style="flex:1;">ยกเลิก</button>
+          <button class="btn btn-blue" type="submit" style="flex:1;">บันทึกในแผน</button>
+        </div>
+      </form>
+    </dialog>
 
     <!-- modal: คัดลอกเส้นทางเดี่ยวไปวันอื่น (สำหรับเส้นทางที่ซ้ำแค่บางวัน ไม่ต้องคัดลอกทั้งวัน) -->
     <div id="jpCopyRouteModal" class="hidden" onclick="if(event.target===this)closeJpCopyRouteModal()" style="position:fixed;inset:0;z-index:9999;display:flex;align-items:flex-end;justify-content:center;background:rgba(0,0,0,.45);">
@@ -5795,7 +5835,7 @@ function lineLink(lineId){
   return ` • <a href="https://line.me/ti/p/~${encodeURIComponent(lid)}" target="_blank" onclick="event.stopPropagation()" style="color:#06C755;font-weight:600;text-decoration:none;white-space:nowrap;">💬 LINE ด่วน</a>`;
 }
 
-const SKE_APP_VERSION='v3.2.86D';
+const SKE_APP_VERSION='v3.2.87P';
 
 // ══ เช็คเวอร์ชันใหม่อัตโนมัติจากเลขเวอร์ชันจริงใน index.html ══
 // ไม่ใช้ ETag/Last-Modified เพราะค่า header ของ GitHub Pages/CDN อาจเปลี่ยนได้ทั้งที่ไฟล์เดิม
@@ -13311,6 +13351,45 @@ function jobPlanTimeOptionsHTML(cur){
   }
   return opts.join('');
 }
+function _jobPlanPartnerValues(name,plate){
+  const clean=s=>typeof s==='string'?s.trim():'';
+  name=clean(name);plate=clean(plate);
+  if(!name||!plate||name.length>100||plate.length>60||/[\u0000-\u001f\u007f]/.test(name+plate))throw new Error('กรุณากรอกชื่อคนขับและทะเบียนรถให้ครบและไม่เกินความยาวที่กำหนด');
+  return {name,plate};
+}
+function _jobPlanPartnerKey(row){
+  return JSON.stringify([row.id,row.workDate||'',row.route||'',row.empId||'',row.externalDriver?.name||'',row.externalDriver?.plate||'']);
+}
+function _outsideCSVText(value){
+  const s=String(value||'');return /^[=+@-]/.test(s)?"'"+s:s;
+}
+let _jpOutsideExpected=null;
+function openJobPlanOutsideDriver(id){
+  const row=jobPlanRows.find(r=>r.id===id);
+  renderJobPlan(); // Reset the selector; Cancel must leave the original assignment intact.
+  if(!canDispatchJobPlan()||!row||row.dispatched||row.pendingDeletion||row.pendingReassignment||window._jobStatusActionBusy)return;
+  _jpOutsideExpected={...row,externalDriver:row.externalDriver?{...row.externalDriver}:null};
+  document.getElementById('jpOutsideRoute').textContent=[fmtJobDateFull(row.workDate),row.route,row.standbyTime].filter(Boolean).join(' · ');
+  document.getElementById('jpOutsideName').value=row.externalDriver?.name||'';
+  document.getElementById('jpOutsidePlate').value=row.externalDriver?.plate||'';
+  document.getElementById('jpOutsideMessage').textContent=row.empId?'บันทึกแล้วจะแทนที่ '+(row.empName||'พนักงานที่เลือก')+' ในแผนร่างนี้':'';
+  document.getElementById('jpOutsideDialog').showModal();
+}
+async function submitJobPlanOutsideDriver(){
+  const dialog=document.getElementById('jpOutsideDialog'),msg=document.getElementById('jpOutsideMessage');
+  if(!dialog.open||!_jpOutsideExpected||window._jobStatusActionBusy)return;
+  window._jobStatusActionBusy=true;
+  const fields=dialog.querySelectorAll('input,button');
+  try{
+    const partner=_jobPlanPartnerValues(document.getElementById('jpOutsideName').value,document.getElementById('jpOutsidePlate').value);
+    if(!window.fbSetJobPlanPartner)throw new Error('ยังเชื่อมต่อส่วนกลางไม่ได้ กรุณาลองใหม่');
+    fields.forEach(el=>el.disabled=true);msg.textContent='กำลังบันทึกในแผนงาน…';
+    await window.fbSetJobPlanPartner(_jpOutsideExpected,partner);
+    dialog.close();_jpOutsideExpected=null;
+    showDocUploadToast('บันทึกชื่อและทะเบียนรถร่วมในแผนงานแล้ว',true);
+  }catch(e){msg.textContent=e.message||String(e);}
+  finally{fields.forEach(el=>el.disabled=false);window._jobStatusActionBusy=false;renderJobPlan();}
+}
 function jobPlanEmpOptionsHTML(cur){
   // ดึงพนักงานทุกคนจากหน้าจัดการพนักงานมาให้เลือกได้หมด (รวมรถร่วม/ตำแหน่งอื่นๆ) — "สิทธิ์แจ้งสถานะ" กับ
   // "ถูกมอบหมายงานในแผนงานได้" เป็นคนละเรื่องกัน ไม่ควรใช้เงื่อนไขเดียวกัน (needsVehicleTracking ใช้เช็คสิทธิ์แจ้งสถานะเท่านั้น)
@@ -13428,7 +13507,8 @@ function _jobTypeOptionsHTML(value){
 }
 function renderJobPlanRowTR(row){
   const hasRemark=!!(row.remark&&row.remark.trim());
-  const unassigned=!row.empId;
+  const outside=row.externalDriver;
+  const unassigned=!row.empId&&!outside;
   const pending=!!row.pendingReassignment;
   const deleting=row.pendingDeletion;
   const canDelete=adminMode&&adminRole==='super'&&(!deleting||String(deleting.rowId)===String(row.id));
@@ -13449,17 +13529,17 @@ function renderJobPlanRowTR(row){
       <select ${lock} onchange="updateJobPlanField('${row.id}','standbyTime',this.value)" style="width:100%;border:none;background:transparent;font-size:11.5px;">${jobPlanTimeOptionsHTML(row.standbyTime)}</select>
     </td>
     <td style="padding:6px;min-width:150px;">
-      <select ${lock} onchange="onJobPlanEmpChange('${row.id}',this.value)" style="width:100%;border:none;background:transparent;font-size:11.5px;font-weight:700;color:${unassigned?'#DB2777':'#1a1a2e'};">${jobPlanEmpOptionsHTML(selectedId)}</select>${pending?'<div style="font-size:10px;color:#B45309;">การส่งใหม่ยังไม่เสร็จ · กดดำเนินการต่อ</div>':activeDraft?'<div style="font-size:10px;color:#B45309;">รอกดส่งใหม่ · คนเดิมยังรับงานอยู่</div>':''}
+      <select aria-label="เลือกพนักงานหรือรถร่วม" ${lock} onchange="if(this.selectedOptions[0]?.hasAttribute('data-outside'))openJobPlanOutsideDriver('${row.id}');else onJobPlanEmpChange('${row.id}',this.value)" style="width:100%;border:none;background:transparent;font-size:11.5px;font-weight:700;color:${unassigned?'#DB2777':'#1a1a2e'};">${jobPlanEmpOptionsHTML(selectedId)}${!row.dispatched?`<option data-outside value="__outside__" ${outside?'selected':''}>${outside?esc(outside.name)+' (รถร่วม)':'รถร่วม — พิมพ์ชื่อและทะเบียน'}</option>`:''}</select>${outside?`<button type="button" ${lock} class="btn btn-gray btn-sm" onclick="openJobPlanOutsideDriver('${row.id}')">แก้ไขรถร่วม</button>`:''}${pending?'<div style="font-size:10px;color:#B45309;">การส่งใหม่ยังไม่เสร็จ · กดดำเนินการต่อ</div>':activeDraft?'<div style="font-size:10px;color:#B45309;">รอกดส่งใหม่ · คนเดิมยังรับงานอยู่</div>':''}
     </td>
-    <td style="padding:6px;min-width:85px;color:#475569;font-size:11.5px;white-space:nowrap;">${esc(row.plate||'-')}</td>
-    <td style="padding:6px;min-width:100px;color:#475569;font-size:11.5px;white-space:nowrap;">${esc(row.phone||'-')}</td>
+    <td style="padding:6px;min-width:85px;color:#475569;font-size:11.5px;white-space:nowrap;">${esc(outside?.plate||row.plate||'-')}</td>
+    <td style="padding:6px;min-width:100px;color:#475569;font-size:11.5px;white-space:nowrap;">${outside?'—':esc(row.phone||'-')}</td>
     <td style="padding:6px;min-width:140px;">
       <input value="${esc(row.remark||'')}" ${lock} placeholder="หมายเหตุ..." onblur="updateJobPlanField('${row.id}','remark',this.value)" style="width:100%;border:none;background:transparent;font-size:11.5px;color:#B91C1C;">
     </td>
     <td style="padding:6px;text-align:center;min-width:76px;white-space:nowrap;position:sticky;right:0;background:${bg};box-shadow:-4px 0 6px -4px rgba(0,0,0,.15);">
       <button onclick="copyRouteToDate('${row.id}')" title="คัดลอกเส้นทางนี้ไปวันอื่น" style="background:none;border:none;color:#1E90D6;font-size:14px;cursor:pointer;">📋</button>
       ${deleting?'<span style="font-size:11px;color:#B45309;">รอดึงงานคืน</span>':inFlight?'<span style="font-size:11px;color:#B45309;">กำลังรอส่วนกลาง…</span>':pending?`<button type="button" onclick="sendJobReassignment('${row.id}')" class="btn btn-blue btn-sm">ดำเนินการต่อ</button>`:row.dispatched?(activeDraft?`<button type="button" onclick="sendJobReassignment('${row.id}')" class="btn btn-blue btn-sm">ส่งใหม่</button>`:`<span title="${row.assignmentState==='queued'?'จ่ายงานแล้ว — อยู่ในคิวงานถัดไป':(row.assignmentState==='completed'?'พนักงานจบงานนี้แล้ว':'จ่ายงานแล้ว')}">${row.assignmentState==='completed'?'🏁 จบงาน':(row.assignmentState==='queued'?'⏳ ✅':'✅')}</span>`):`
-        ${row.empId?`<button onclick="dispatchJobPlanRow('${row.id}')" title="จ่ายงานเส้นทางนี้เลย" style="background:none;border:none;color:#059669;font-size:14px;cursor:pointer;">🚀</button>`:''}
+        ${row.empId&&!outside?`<button onclick="dispatchJobPlanRow('${row.id}')" title="จ่ายงานเส้นทางนี้เลย" style="background:none;border:none;color:#059669;font-size:14px;cursor:pointer;">🚀</button>`:''}
         <button onclick="delJobPlanRow('${row.id}')" title="ลบเส้นทางนี้" style="background:none;border:none;color:#DC2626;font-size:14px;cursor:pointer;">🗑️</button>`}
       ${row.dispatched&&canDelete&&!pending&&!inFlight?`<button type="button" onclick="delJobPlanRow('${row.id}')" title="ลบเส้นทางและดึงงานคืน" aria-label="ลบเส้นทางและดึงงานคืน" style="min-width:34px;min-height:34px;background:none;border:none;color:#B91C1C;cursor:pointer;">🗑️${deleting?' ลบต่อ':''}</button>`:''}
     </td>
@@ -14093,6 +14173,7 @@ function _buildJobDispatchPatch(row,emp,at=new Date().toISOString()){
 
 async function syncJobNoteToEmployee(row,options={}){
   if(!canDispatchJobPlan())throw new Error('เฉพาะผู้ดูแลหรือแอดมินเท่านั้นที่จ่ายงานได้');
+  if(row?.externalDriver)throw new Error('รถร่วมบันทึกเฉพาะในแผนงาน ไม่ส่งงานเข้าแอป');
   if(!row||!row.empId)throw new Error('กรุณาเลือกพนักงานก่อนจ่ายงาน');
   // งานย้อนหลัง/งานยกเลิกเป็นข้อมูลประวัติเท่านั้น ห้ามนำกลับมาเปลี่ยนสถานะปัจจุบัน
   if(!row.workDate||isPastWorkDate(row.workDate)||isCancelledJobPlanRow(row)){
@@ -14179,6 +14260,15 @@ async function onJobPlanEmpChange(id,empId){
   const selectedRow=jobPlanRows.find(r=>r.id===id);
   if(selectedRow?.pendingDeletion){alert('กรุณาดึงงานคืนให้เสร็จก่อน');renderJobPlan();return;}
   if(selectedRow?.pendingReassignment){alert('กรุณากดดำเนินการต่อให้เสร็จก่อน');renderJobPlan();return;}
+  if(selectedRow?.externalDriver){
+    window._jobStatusActionBusy=true;
+    try{
+      if(!window.fbSetJobPlanPartner)throw new Error('ยังเชื่อมต่อส่วนกลางไม่ได้ กรุณาลองใหม่');
+      await window.fbSetJobPlanPartner(selectedRow,null,empId);
+    }catch(e){alert(e.message||String(e));}
+    finally{window._jobStatusActionBusy=false;renderJobPlan();}
+    return;
+  }
   if(selectedRow?.dispatched){
     if(!canDispatchJobPlan()){alert('เฉพาะผู้ดูแลหรือแอดมินเท่านั้น');renderJobPlan();return;}
     const drafts=window._jobReassignDrafts||(window._jobReassignDrafts=new Map());
@@ -14285,11 +14375,11 @@ function exportJobPlanCSV(list=jobPlanRows,filename='แผนงาน_'+new Da
         _jobTypeValue(r.jobType),
         r.route||'',
         r.standbyTime||'',
-        r.empName||'',
-        r.plate||'',
-        r.phone||'',
+        r.externalDriver?_outsideCSVText(r.externalDriver.name):r.empName||'',
+        r.externalDriver?_outsideCSVText(r.externalDriver.plate):r.plate||'',
+        r.externalDriver?'':r.phone||'',
         r.remark||'',
-        r.dispatched?(r.assignmentState==='queued'?'จ่ายงานแล้ว (งานถัดไป)':(r.assignmentState==='completed'?'จ่ายงานแล้ว (จบงานแล้ว)':'จ่ายงานแล้ว')):(r.empId?'รอจ่ายงาน':'ยังไม่มอบหมาย')
+        r.externalDriver?'':r.dispatched?(r.assignmentState==='queued'?'จ่ายงานแล้ว (งานถัดไป)':(r.assignmentState==='completed'?'จ่ายงานแล้ว (จบงานแล้ว)':'จ่ายงานแล้ว')):(r.empId?'รอจ่ายงาน':'ยังไม่มอบหมาย')
       ]);
     });
   const esc2=v=>{const s=String(v);return /[",\n]/.test(s)?'"'+s.replace(/"/g,'""')+'"':s;};
@@ -14312,6 +14402,7 @@ async function dispatchJobPlanRow(rowId){
   const row=jobPlanRows.find(r=>r.id===rowId);
   if(!row)return;
   if(row.dispatched){alert('เส้นทางนี้จ่ายงานไปแล้ว');return;}
+  if(row.externalDriver){alert('รถร่วมบันทึกเฉพาะในแผนงาน ไม่ส่งงานเข้าแอป');return;}
   if(!row.empId){alert('⚠️ กรุณาเลือกพนักงานก่อนจ่ายงาน');return;}
   if(!row.route||!row.standbyTime){alert('⚠️ กรุณากรอกเส้นทาง/เวลาสแตนบายให้ครบก่อนจ่ายงาน');return;}
   const isPast=isPastWorkDate(row.workDate);
@@ -14347,7 +14438,7 @@ async function dispatchJobPlan(date){
   if(window._jobStatusActionBusy){alert('กรุณารอรายการก่อนหน้ายืนยันก่อน');return;}
   window._jobStatusActionBusy=true;
   try{
-  const assigned=jobPlanRows.filter(r=>r.workDate===date&&r.empId&&!r.dispatched);
+  const assigned=jobPlanRows.filter(r=>r.workDate===date&&r.empId&&!r.externalDriver&&!r.dispatched);
   if(!assigned.length){alert('⚠️ วันนี้ยังไม่มีเส้นทางที่มอบหมายพนักงานไว้ (หรือจ่ายงานไปครบหมดแล้ว)');return;}
   const ready=assigned.filter(r=>r.route&&r.standbyTime);
   const incomplete=assigned.length-ready.length;
